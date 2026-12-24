@@ -21,8 +21,9 @@ export default {async fetch(request,env){
  for(const a of d.apps){if(typeof a.name!=="string"||!a.name.trim()||typeof a.category!=="string"||typeof a.published!=="boolean")return reply("Invalid app",400);if(a.url){try{if(new URL(a.url).protocol!=="https:")return reply("HTTPS URL required",400);}catch{return reply("Invalid URL",400);}}}
  await env.DB.prepare("INSERT INTO portal_content(id,document) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET document=excluded.document").bind(JSON.stringify(d)).run();return json({ok:true});
  }return reply("Method not allowed",405);}
- if(p==="/cms"||p==="/cms.html"||p==="/cms.js"){const r=await env.ASSETS.fetch(new Request(new URL(p==="/cms"?"/cms.html":p,u),request));const h=new Headers(r.headers);h.set("Cache-Control","no-store");return new Response(r.body,{status:r.status,headers:h});}
- if(p==="/help")return env.ASSETS.fetch(new Request(new URL("/help.html",u),request));
+ if(p==="/cms"||p==="/cms/"||p==="/cms.html"||p==="/cms.js"){const r=await env.ASSETS.fetch(new Request(new URL((p==="/cms"||p==="/cms/")?"/cms.html":p,u),request));const h=new Headers(r.headers);h.set("Cache-Control","no-store");return new Response(r.body,{status:r.status,headers:h});}
+ if(p==="/")return env.ASSETS.fetch(new Request(new URL("/index.html",u),request));
+ if(p==="/help"||p==="/help/")return env.ASSETS.fetch(new Request(new URL("/help.html",u),request));
  return env.ASSETS.fetch(request);
  }catch{return reply("Request failed",500);}
 }};
