@@ -2,7 +2,7 @@ const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"};
 const reply=(s,status=200,extra={})=>new Response(s,{status,headers:{...headers,...extra}});
 const json=x=>reply(JSON.stringify(x),200,{"Content-Type":"application/json"});
 async function equal(a,b){const enc=new TextEncoder();const x=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(a))),y=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(b)));let diff=0;for(let i=0;i<x.length;i++)diff|=x[i]^y[i];return diff===0;}
-export default {async fetch(request,env){
+export default {async fetch(request,env,ctx){
  const u=new URL(request.url),p=u.pathname;
  const privateRoute=p==="/cms"||p.startsWith("/cms/")||p==="/cms.html"||p==="/cms.js"||p.startsWith("/api/admin/");
  if(privateRoute){
@@ -19,7 +19,8 @@ export default {async fetch(request,env){
  const id=crypto.randomUUID();await env.DB.prepare("INSERT INTO portal_media VALUES(?,?,?)").bind(id,bytes.buffer,"image/webp").run();return json({url:"/media/"+id+".webp"});
  }
  if(/^\/media\/[a-f0-9-]{36}\.webp$/.test(p)&&request.method==="GET"){
- const row=await env.DB.prepare("SELECT body FROM portal_media WHERE id=?").bind(p.slice(7,-5)).first();if(!row)return reply("Not found",404);return new Response(new Uint8Array(row.body),{headers:{"Content-Type":"image/webp","Cache-Control":"public, max-age=31536000, immutable","X-Content-Type-Options":"nosniff"}});
+ const cacheKey=new Request(u.origin+p);const cache=caches.default;let hit;try{hit=await cache.match(cacheKey)}catch{}if(hit)return hit;
+ const row=await env.DB.prepare("SELECT body FROM portal_media WHERE id=?").bind(p.slice(7,-5)).first();if(!row)return reply("Not found",404);const response=new Response(new Uint8Array(row.body),{headers:{"Content-Type":"image/webp","Cache-Control":"public, max-age=31536000, immutable","X-Content-Type-Options":"nosniff"}});ctx.waitUntil(cache.put(cacheKey,response.clone()).catch(()=>{}));return response;
  }
  if(p==="/api/content"||p==="/api/admin/content"){
  if(!env.DB)return reply("Database not configured",503);
