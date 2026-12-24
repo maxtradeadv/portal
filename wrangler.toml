@@ -6,3 +6,8 @@ compatibility_date = "2026-12-01"
 directory = "./public"
 binding = "ASSETS"
 run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "portal-db"
+database_id = "fb56679c-64c1-4c5d-a148-aa985f0dbc1e"
