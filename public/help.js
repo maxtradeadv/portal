@@ -1,0 +1,1 @@
+fetch("/api/content").then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{for(const k of ["about","report","terms"]){const p=document.querySelector("#"+k+" p");const value=d.help?.[k];if(typeof value==="string"&&value.trim())p.textContent=value;}}).catch(()=>{});
