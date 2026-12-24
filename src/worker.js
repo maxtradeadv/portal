@@ -11,6 +11,19 @@ export default {async fetch(request,env,ctx){
  if(!await equal(request.headers.get("Authorization")||"",expected))return reply("Authentication required",401,{"WWW-Authenticate":'Basic realm="MAXSAVE CMS", charset="UTF-8"'});
  }
  try{
+ if(p==="/api/report"&&request.method==="POST"){
+ if(request.headers.get("Origin")!==u.origin||!request.headers.get("Content-Type")?.startsWith("application/json"))return reply("Forbidden",403);
+ const raw=await request.text();if(raw.length>12000)return reply("Too large",413);
+ const d=JSON.parse(raw),subjects=["Bug / Application Error","Application Access Issue","Feature Request","Feedback & Suggestions","Other"];
+ if(!subjects.includes(d.subject)||typeof d.email!=="string"||d.email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email)||typeof d.contents!=="string"||!d.contents.trim()||d.contents.length>4000||d.website)return reply("Invalid report",400);
+ const ip=request.headers.get("CF-Connecting-IP")||"unknown",rateKey=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(ip+":"+env.CMS_PASSWORD)))).map(x=>x.toString(16).padStart(2,"0")).join("");
+ const id=crypto.randomUUID(),now=Date.now();
+ const inserted=await env.DB.prepare("INSERT INTO portal_reports SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM portal_reports WHERE rate_key=? AND created>?)<3").bind(id,now,d.subject,d.email,d.contents,"pending",rateKey,rateKey,now-3600000).run();
+ if(!inserted.meta.changes)return reply("Too many reports. Try again later.",429);
+ let sent=false;if(env.EMAIL&&env.REPORT_FROM){try{await env.EMAIL.send({to:"maxsave.shop@gmail.com",from:env.REPORT_FROM,subject:"MAXSAVE: "+d.subject,text:"Report: "+id+"\nCustomer email: "+d.email+"\n\n"+d.contents});sent=true;}catch{}}
+ await env.DB.prepare("UPDATE portal_reports SET email_status=? WHERE id=?").bind(sent?"sent":"pending",id).run();return json({ok:true,id,emailSent:sent});
+ }
+ if(p==="/api/admin/reports"&&request.method==="GET"){const rows=await env.DB.prepare("SELECT id,created,subject,email,contents,email_status FROM portal_reports ORDER BY created DESC LIMIT 100").all();return json(rows.results);}
  if(p==="/api/admin/media"&&request.method==="POST"){
  if(request.headers.get("Origin")!==u.origin||request.headers.get("Content-Type")!=="image/webp")return reply("Forbidden",403);
  const reader=request.body?.getReader();if(!reader)return reply("Empty image",400);let chunks=[],size=0;while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>400000){await reader.cancel();return reply("Image too large",413);}chunks.push(value);}
