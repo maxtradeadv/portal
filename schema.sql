@@ -1,0 +1,2 @@
+CREATE TABLE IF NOT EXISTS portal_content (id INTEGER PRIMARY KEY CHECK(id=1), document TEXT NOT NULL);
+INSERT OR IGNORE INTO portal_content VALUES (1,'{"categories":["Work","Industrial Tool","Finance","Utilities"],"apps":[],"banners":[],"help":{"about":"Discover MAXSAVE applications.","report":"","terms":""}}');
