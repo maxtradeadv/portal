@@ -20,7 +20,7 @@ export default {async fetch(request,env,ctx){
  const id=crypto.randomUUID(),now=Date.now();
  const inserted=await env.DB.prepare("INSERT INTO portal_reports SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM portal_reports WHERE rate_key=? AND created>?)<3").bind(id,now,d.subject,d.email,d.contents,"pending",rateKey,rateKey,now-3600000).run();
  if(!inserted.meta.changes)return reply("Too many reports. Try again later.",429);
- let sent=false;if(env.EMAIL&&env.REPORT_FROM){try{await env.EMAIL.send({to:"maxsave.shop@gmail.com",from:env.REPORT_FROM,subject:"MAXSAVE: "+d.subject,text:"Report: "+id+"\nCustomer email: "+d.email+"\n\n"+d.contents});sent=true;}catch{}}
+ let sent=false;if(env.MAIL_SECRET){try{const response=await fetch("https://script.google.com/macros/s/AKfycby67cygaGe98kOM12Qe3TNfspqMGpwYqKP_Ie_-1p59t7-qB4Uglbi8qTv7R2vWbPw0pA/exec",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({secret:env.MAIL_SECRET,id,subject:d.subject,email:d.email,contents:d.contents}),redirect:"follow"});const result=await response.json();sent=response.ok&&result.ok===true;}catch{}}
  await env.DB.prepare("UPDATE portal_reports SET email_status=? WHERE id=?").bind(sent?"sent":"pending",id).run();return json({ok:true,id,emailSent:sent});
  }
  if(p==="/api/admin/reports"&&request.method==="GET"){const rows=await env.DB.prepare("SELECT id,created,subject,email,contents,email_status FROM portal_reports ORDER BY created DESC LIMIT 100").all();return json(rows.results);}
