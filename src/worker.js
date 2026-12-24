@@ -11,6 +11,16 @@ export default {async fetch(request,env){
  if(!await equal(request.headers.get("Authorization")||"",expected))return reply("Authentication required",401,{"WWW-Authenticate":'Basic realm="MAXSAVE CMS", charset="UTF-8"'});
  }
  try{
+ if(p==="/api/admin/media"&&request.method==="POST"){
+ if(request.headers.get("Origin")!==u.origin||request.headers.get("Content-Type")!=="image/webp")return reply("Forbidden",403);
+ const reader=request.body?.getReader();if(!reader)return reply("Empty image",400);let chunks=[],size=0;while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>400000){await reader.cancel();return reply("Image too large",413);}chunks.push(value);}
+ const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}
+ if(size<16||String.fromCharCode(...bytes.slice(0,4))!=="RIFF"||String.fromCharCode(...bytes.slice(8,12))!=="WEBP")return reply("Invalid WebP",400);
+ const id=crypto.randomUUID();await env.DB.prepare("INSERT INTO portal_media VALUES(?,?,?)").bind(id,bytes.buffer,"image/webp").run();return json({url:"/media/"+id+".webp"});
+ }
+ if(/^\/media\/[a-f0-9-]{36}\.webp$/.test(p)&&request.method==="GET"){
+ const row=await env.DB.prepare("SELECT body FROM portal_media WHERE id=?").bind(p.slice(7,-5)).first();if(!row)return reply("Not found",404);return new Response(new Uint8Array(row.body),{headers:{"Content-Type":"image/webp","Cache-Control":"public, max-age=31536000, immutable","X-Content-Type-Options":"nosniff"}});
+ }
  if(p==="/api/content"||p==="/api/admin/content"){
  if(!env.DB)return reply("Database not configured",503);
  if(request.method==="GET"){const row=await env.DB.prepare("SELECT document FROM portal_content WHERE id=1").first();if(!row)return reply("Initialize schema",503);const data=JSON.parse(row.document);if(p==="/api/content")data.apps=data.apps.filter(a=>a.published===true);return json(data);}
