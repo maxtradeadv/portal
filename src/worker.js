@@ -1,6 +1,28 @@
+const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"};
+const reply=(s,status=200,extra={})=>new Response(s,{status,headers:{...headers,...extra}});
+const json=x=>reply(JSON.stringify(x),200,{"Content-Type":"application/json"});
+async function equal(a,b){const enc=new TextEncoder();const x=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(a))),y=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(b)));let diff=0;for(let i=0;i<x.length;i++)diff|=x[i]^y[i];return diff===0;}
 export default {async fetch(request,env){
- const u=new URL(request.url);
- if(u.pathname==="/cms"||u.pathname.startsWith("/cms/")||u.pathname==="/cms.html") return new Response("CMS not configured. Private access is disabled until authentication is installed.",{status:503,headers:{"Cache-Control":"no-store"}});
- if(u.pathname==="/help") return env.ASSETS.fetch(new Request(new URL("/help.html",u),request));
+ const u=new URL(request.url),p=u.pathname;
+ const privateRoute=p==="/cms"||p.startsWith("/cms/")||p==="/cms.html"||p==="/cms.js"||p.startsWith("/api/admin/");
+ if(privateRoute){
+ if(!env.CMS_PASSWORD||!env.DB)return reply("CMS not configured",503);
+ const expected="Basic "+btoa("admin:"+env.CMS_PASSWORD);
+ if(!await equal(request.headers.get("Authorization")||"",expected))return reply("Authentication required",401,{"WWW-Authenticate":'Basic realm="MAXSAVE CMS", charset="UTF-8"'});
+ }
+ try{
+ if(p==="/api/content"||p==="/api/admin/content"){
+ if(!env.DB)return reply("Database not configured",503);
+ if(request.method==="GET"){const row=await env.DB.prepare("SELECT document FROM portal_content WHERE id=1").first();if(!row)return reply("Initialize schema",503);const data=JSON.parse(row.document);if(p==="/api/content")data.apps=data.apps.filter(a=>a.published===true);return json(data);}
+ if(p==="/api/admin/content"&&request.method==="PUT"){
+ if(request.headers.get("Origin")!==u.origin||!request.headers.get("Content-Type")?.startsWith("application/json"))return reply("Forbidden",403);
+ const raw=await request.text();if(raw.length>500000)return reply("Too large",413);
+ const d=JSON.parse(raw);if(!d||!["categories","apps","banners"].every(k=>Array.isArray(d[k])&&d[k].length<=500&&d[k].every(x=>x&&typeof x==="object"&&!Array.isArray(x)))||!d.help||typeof d.help!=="object")return reply("Invalid content",400);
+ for(const a of d.apps){if(typeof a.name!=="string"||!a.name.trim()||typeof a.category!=="string"||typeof a.published!=="boolean")return reply("Invalid app",400);if(a.url){try{if(new URL(a.url).protocol!=="https:")return reply("HTTPS URL required",400);}catch{return reply("Invalid URL",400);}}}
+ await env.DB.prepare("INSERT INTO portal_content(id,document) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET document=excluded.document").bind(JSON.stringify(d)).run();return json({ok:true});
+ }return reply("Method not allowed",405);}
+ if(p==="/cms"||p==="/cms.html"||p==="/cms.js"){const r=await env.ASSETS.fetch(new Request(new URL(p==="/cms"?"/cms.html":p,u),request));const h=new Headers(r.headers);h.set("Cache-Control","no-store");return new Response(r.body,{status:r.status,headers:h});}
+ if(p==="/help")return env.ASSETS.fetch(new Request(new URL("/help.html",u),request));
  return env.ASSETS.fetch(request);
+ }catch{return reply("Request failed",500);}
 }};
