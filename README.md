@@ -1,4 +1,4 @@
-# MAXSAVE Portal
+# MAXSAVE PWA Portal
 
 App Store-inspired application directory. Three pages: `/`, `/help`, `/cms`.
 
