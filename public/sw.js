@@ -1,4 +1,4 @@
-const CACHE="maxsave-public-v3",MEDIA="maxsave-public-media-v2";const PUBLIC=["/","/style.css","/app.js","/icon.svg","/icon-192.png","/icon-512.png","/apple-touch-icon.png","/manifest.json"];
+const CACHE="maxsave-public-v4",MEDIA="maxsave-public-media-v2";const PUBLIC=["/","/style.css","/app.js","/icon.svg","/icon-192.png","/icon-512.png","/apple-touch-icon.png","/manifest.json"];
 self.addEventListener("install",e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(PUBLIC)).then(()=>self.skipWaiting())));
 self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("maxsave-public-")&&k!==CACHE&&k!==MEDIA).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener("fetch",e=>{const u=new URL(e.request.url);if(e.request.method!=="GET"||u.origin!==location.origin||u.search)return;
