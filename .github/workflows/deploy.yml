@@ -31,9 +31,18 @@ jobs:
         run: npx --yes wrangler@4 deploy --keep-vars
       - name: Verify public API and private CMS
         run: |
-          curl --retry 4 --retry-delay 5 --retry-all-errors -fsS https://portal.maxsave.workers.dev/api/content | python -m json.tool
-          status=$(curl -sS -o /dev/null -w '%{http_code}' https://portal.maxsave.workers.dev/cms)
-          echo "CMS unauthenticated HTTP status: $status"
-          test "$status" = 401
-          test "$(curl -sS -o /dev/null -w '%{http_code}' https://portal.maxsave.workers.dev/api/admin/apk/orders)" = 401
-          test "$(curl -sS -o /dev/null -w '%{http_code}' "https://portal.maxsave.workers.dev/api/apk/free?asset=0")" = 400
+          curl --retry 4 --retry-delay 5 --retry-all-errors -fsS https://portal.maxsave.workers.dev/api/content | python -m json.tool >/dev/null
+          check_status() {
+            expected="$1"
+            url="$2"
+            for attempt in $(seq 1 12); do
+              status=$(curl --max-time 10 -sS -o /dev/null -w '%{http_code}' "$url") || status=000
+              echo "$url -> $status (expected $expected, attempt $attempt)"
+              if [ "$status" = "$expected" ]; then return 0; fi
+              sleep 5
+            done
+            return 1
+          }
+          check_status 401 https://portal.maxsave.workers.dev/cms
+          check_status 401 https://portal.maxsave.workers.dev/api/admin/apk/orders
+          check_status 400 'https://portal.maxsave.workers.dev/api/apk/free?asset=0'
