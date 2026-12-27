@@ -27,8 +27,12 @@ jobs:
         run: node --experimental-sqlite --test tests/*.test.mjs
       - name: Initialize dedicated D1
         run: npx --yes wrangler@4 d1 execute portal-db --remote --file=schema.sql
+      - name: Check existing payment binding metadata
+        run: python3 scripts/check-payment-bindings.py
       - name: Deploy portal
         run: npx --yes wrangler@4 deploy --keep-vars
+      - name: Check deployed payment binding metadata
+        run: python3 scripts/check-payment-bindings.py
       - name: Verify public API and private CMS
         run: |
           curl --retry 4 --retry-delay 5 --retry-all-errors -fsS https://portal.maxsave.workers.dev/api/content | python -m json.tool >/dev/null
