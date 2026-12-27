@@ -5,3 +5,7 @@ CREATE TABLE IF NOT EXISTS portal_reports (id TEXT PRIMARY KEY, created INTEGER 
 CREATE INDEX IF NOT EXISTS portal_reports_rate ON portal_reports(rate_key,created);
 CREATE TABLE IF NOT EXISTS apk_orders (id TEXT PRIMARY KEY, token TEXT NOT NULL, asset INTEGER NOT NULL, amount INTEGER NOT NULL, created INTEGER NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS apk_assets (id INTEGER PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS apk_checkout_rate (id TEXT PRIMARY KEY, rate_key TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS apk_checkout_rate_key ON apk_checkout_rate(rate_key,created);
+CREATE INDEX IF NOT EXISTS apk_checkout_rate_created ON apk_checkout_rate(created);
+CREATE TABLE IF NOT EXISTS apk_order_transactions (order_id TEXT PRIMARY KEY, transaction_id TEXT NOT NULL);
