@@ -136,3 +136,12 @@ test("large APK still uses the bounded streaming path",async()=>{
  uploadBytes=new Uint8Array(17*1024*1024);uploadBytes.set(apkBytes);uploadName="large.apk";uploadId=26;
  const r=await uploadRequest(uploadBytes,uploadName);assert.equal(r.status,200);assert.deepEqual(await r.json(),{id:26,name:"large.apk",size:uploadBytes.length});
 });
+
+test("CMS payment health checks production API without creating a transaction",async()=>{
+ const r=await worker.fetch(req("/api/admin/apk/health","GET",undefined,{Authorization:"Basic "+btoa("admin:test-pass")}),{...env,MIDTRANS_MODE:" Production "},{});
+ assert.equal(r.status,200);const result=await r.json();assert.equal(result.mode,"production");assert.match(result.paymentStatus,/read-only/);
+ const missing=await worker.fetch(req("/api/admin/apk/health","GET",undefined,{Authorization:"Basic "+btoa("admin:test-pass")}),{...env,MIDTRANS_SERVER_KEY_APK:""},{});
+ assert.equal(missing.status,503);assert.match(await missing.text(),/MIDTRANS_SERVER_KEY_APK/);
+ const sandbox=await worker.fetch(req("/api/admin/apk/health","GET",undefined,{Authorization:"Basic "+btoa("admin:test-pass")}),{...env,MIDTRANS_SERVER_KEY_APK:"SB-Mid-server-example"},{});
+ assert.equal(sandbox.status,503);assert.match(await sandbox.text(),/Sandbox Server Key/);
+});
