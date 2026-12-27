@@ -18,15 +18,18 @@ const apps=[{type:"apk",name:"Paid test",category:"Work",published:true,apkId:22
 db.prepare("UPDATE portal_content SET document=? WHERE id=1").run(JSON.stringify({apps,categories:[{name:"Work"}],banners:[],help:{}}));
 const response=(x,status=200)=>new Response(JSON.stringify(x),{status,headers:{"Content-Type":"application/json"}});
 globalThis.FixedLengthStream=class { constructor(size){let count=0;const stream=new TransformStream({transform(chunk,c){count+=chunk.byteLength;if(count>size)throw Error("too long");c.enqueue(chunk);},flush(){if(count!==size)throw Error("too short");}});this.writable=stream.writable;this.readable=stream.readable;} };
-const midState=new Map();let checkoutBody,assetRedirectHeaders,redirectCount=0,notificationHeader="";
+const midState=new Map();let checkoutBody,assetRedirectHeaders,redirectCount=0,notificationHeader="",uploadBytes=apkBytes,uploadName="upload.apk",uploadId=24,uploadFailure=false,createdDrafts=0;
 globalThis.fetch=async (input,opt={})=>{
  const url=String(input);const h=new Headers(opt.headers);
  if(url===gh){assert.equal(h.get("Authorization"),"Bearer test-gh");return response({private:true,full_name:"maxtradeadv/portal-apk"});}
- if(url===gh+"/releases"&&opt.method==="POST"){assert.equal(JSON.parse(opt.body).draft,true);return response({id:555});}
+ if(url===gh+"/releases"&&opt.method==="POST"){assert.equal(JSON.parse(opt.body).draft,true);createdDrafts++;return response({id:555,upload_url:"https://uploads.github.com/repos/maxtradeadv/portal-apk/releases/555/assets{?name,label}"});}
+ if(url===gh+"/releases/555"&&opt.method==="DELETE")return new Response(null,{status:204});
  if(url===gh+"/releases/555"&&opt.method==="PATCH"){assert.equal(JSON.parse(opt.body).draft,false);return response({id:555,draft:false});}
  if(url.startsWith("https://uploads.github.com/repos/maxtradeadv/portal-apk/releases/555/assets?")){
-   assert.equal(h.get("Authorization"),"Bearer test-gh");const binary=new Uint8Array(await new Response(opt.body).arrayBuffer());assert.deepEqual(binary,apkBytes);
-   return response({id:24,name:"upload.apk",size:binary.length,state:"uploaded"},201);
+   assert.equal(h.get("Authorization"),"Bearer test-gh");if(uploadFailure)throw Error("Mock upstream exception");
+   if(uploadBytes.length<=16*1024*1024)assert.ok(opt.body instanceof Uint8Array);
+   const binary=new Uint8Array(await new Response(opt.body).arrayBuffer());assert.deepEqual(binary,uploadBytes);
+   return response({id:uploadId,name:uploadName,size:binary.length,state:"uploaded"},201);
  }
  if(url.startsWith(gh+"/releases/assets/")){
    const id=Number(url.split("/").at(-1));assert.ok([22,23].includes(id));
@@ -112,4 +115,24 @@ test("capture requires accepted fraud status",()=>{
 test("private CMS upload streams the APK and registers returned asset",async()=>{
  const r=await worker.fetch(new Request(origin+"/api/admin/apk/upload",{method:"POST",headers:{Authorization:"Basic "+btoa("admin:test-pass"),Origin:origin,"Content-Type":"application/vnd.android.package-archive","X-APK-Name":"upload.apk","X-APK-Size":String(apkBytes.length)},body:apkBytes}),env,{});
  assert.equal(r.status,200);assert.deepEqual(await r.json(),{id:24,name:"upload.apk",size:apkBytes.length});assert.equal(db.prepare("SELECT name FROM apk_assets WHERE id=24").get().name,"upload.apk");
+});
+
+function uploadRequest(bytes,name,size=bytes.length){return worker.fetch(new Request(origin+"/api/admin/apk/upload",{method:"POST",headers:{Authorization:"Basic "+btoa("admin:test-pass"),Origin:origin,"Content-Type":"application/vnd.android.package-archive","X-APK-Name":name,"X-APK-Size":String(size)},body:bytes}),env,{});}
+test("800 KiB APK uses direct binary upload, with no streaming constructor",async()=>{
+ uploadBytes=new Uint8Array(800*1024);uploadBytes.set(apkBytes);uploadName="small.apk";uploadId=25;
+ const original=globalThis.FixedLengthStream;globalThis.FixedLengthStream=class {constructor(){throw Error("must not stream small APK");}};
+ try{const r=await uploadRequest(uploadBytes,uploadName);assert.equal(r.status,200);assert.deepEqual(await r.json(),{id:25,name:"small.apk",size:800*1024});}finally{globalThis.FixedLengthStream=original;}
+});
+test("invalid APK or incorrect length fails before creating a release",async()=>{
+ const n=createdDrafts;let r=await uploadRequest(new Uint8Array(8),"invalid.apk");assert.equal(r.status,400);assert.match(await r.text(),/ZIP header/);
+ r=await uploadRequest(apkBytes,"wrong-size.apk",9);assert.equal(r.status,400);assert.match(await r.text(),/incomplete/);
+ assert.equal(createdDrafts,n);
+});
+test("upstream exception returns the failing upload stage, not secrets",async()=>{
+ uploadFailure=true;
+ try{const r=await uploadRequest(apkBytes,"failure.apk");assert.equal(r.status,502);const text=await r.text();assert.match(text,/send APK binary to GitHub/);assert.doesNotMatch(text,/test-gh|Mock upstream exception/);}finally{uploadFailure=false;}
+});
+test("large APK still uses the bounded streaming path",async()=>{
+ uploadBytes=new Uint8Array(17*1024*1024);uploadBytes.set(apkBytes);uploadName="large.apk";uploadId=26;
+ const r=await uploadRequest(uploadBytes,uploadName);assert.equal(r.status,200);assert.deepEqual(await r.json(),{id:26,name:"large.apk",size:uploadBytes.length});
 });
