@@ -206,6 +206,18 @@ async function refreshOrder(env,order,notificationTransactionId){
   }
   return "pending"; // Snap checkout may not yet have a payment method.
 }
+async function snapError(response,env){
+  let data;try{data=await response.json();}catch{return "";}
+  const messages=Array.isArray(data?.error_messages)?data.error_messages:typeof data?.status_message==="string"?[data.status_message]:[];
+  const sensitive=[env.MIDTRANS_SERVER_KEY_APK,env.MIDTRANS_SIGNATURE_SECRET_KEY,env.APK_GITHUB_TOKEN,env.CMS_PASSWORD].filter(x=>typeof x==="string"&&x.length>0).map(x=>x.trim()).filter(Boolean);
+  if(typeof env.MIDTRANS_SERVER_KEY_APK==="string"&&env.MIDTRANS_SERVER_KEY_APK.trim())sensitive.push(btoa(env.MIDTRANS_SERVER_KEY_APK.trim()+":"));
+  const clean=message=>{
+    let value=message.slice(0,1000);
+    for(const key of sensitive){value=value.split(key).join("[redacted]");value=value.split(encodeURIComponent(key)).join("[redacted]");}
+    return value.replace(/https?:\/\/[^\s,]+/gi,"[url]").replace(/(?:github_pat_|ghp_|SB-Mid-server-|Mid-server-)[A-Za-z0-9_-]+/gi,"[redacted]").replace(/[A-Za-z0-9_-]{28,}/g,"[redacted]").replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,220);
+  };
+  return messages.filter(x=>typeof x==="string").slice(0,3).map(clean).filter(Boolean).join("; ");
+}
 async function checkout(request,env,u){
   sameOrigin(request,u);
   const d=await readJSON(request),app=await currentApp(env,d.asset);
@@ -221,8 +233,8 @@ async function checkout(request,env,u){
   const token=secret();
   await env.DB.prepare("INSERT INTO apk_orders(id,token,asset,amount,created,name,status) VALUES(?,?,?,?,?,?,?)").bind(id,await digest(token),asset.id,app.price,now,app.name,"created").run();
   const returnUrl=PORTAL+"/?purchase="+id;
-  const response=await fetch(m.app+"/snap/v1/transactions",{method:"POST",redirect:"error",headers:{...m.headers,"X-Override-Notification":PORTAL+"/api/apk/webhook"},body:JSON.stringify({transaction_details:{order_id:id,gross_amount:app.price},item_details:[{id:String(asset.id),price:app.price,quantity:1,name:app.name.slice(0,50)}],callbacks:{finish:returnUrl,error:returnUrl},gopay:{enable_callback:true,callback_url:returnUrl},shopeepay:{callback_url:returnUrl}})});
-  if(!response.ok){await env.DB.prepare("UPDATE apk_orders SET status=? WHERE id=?").bind("checkout_error",id).run();fail("Could not start Midtrans checkout ("+response.status+")",502);}
+  const response=await fetch(m.app+"/snap/v1/transactions",{method:"POST",redirect:"error",headers:{...m.headers,"X-Override-Notification":PORTAL+"/api/apk/webhook"},body:JSON.stringify({transaction_details:{order_id:id,gross_amount:app.price},item_details:[{id:String(asset.id),price:app.price,quantity:1,name:app.name.slice(0,50)}],callbacks:{finish:returnUrl,error:returnUrl}})});
+  if(!response.ok){const detail=await snapError(response,env);await env.DB.prepare("UPDATE apk_orders SET status=? WHERE id=?").bind("checkout_error",id).run();fail("Could not start Midtrans checkout ("+response.status+")"+(detail?": "+detail:""),502);}
   const result=await response.json();
   let redirect;try{redirect=new URL(result.redirect_url);}catch{fail("Invalid checkout response",502);}
   if(redirect.origin!==m.app)fail("Invalid checkout URL",502);
