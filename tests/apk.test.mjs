@@ -18,7 +18,7 @@ const apps=[{type:"apk",name:"Paid test",category:"Work",published:true,apkId:22
 db.prepare("UPDATE portal_content SET document=? WHERE id=1").run(JSON.stringify({apps,categories:[{name:"Work"}],banners:[],help:{}}));
 const response=(x,status=200)=>new Response(JSON.stringify(x),{status,headers:{"Content-Type":"application/json"}});
 globalThis.FixedLengthStream=class { constructor(size){let count=0;const stream=new TransformStream({transform(chunk,c){count+=chunk.byteLength;if(count>size)throw Error("too long");c.enqueue(chunk);},flush(){if(count!==size)throw Error("too short");}});this.writable=stream.writable;this.readable=stream.readable;} };
-const midState=new Map();let checkoutBody,assetRedirectHeaders,redirectCount=0,notificationHeader="",uploadBytes=apkBytes,uploadName="upload.apk",uploadId=24,uploadFailure=false,createdDrafts=0;
+const midState=new Map();let checkoutBody,assetRedirectHeaders,redirectCount=0,notificationHeader="",uploadBytes=apkBytes,uploadName="upload.apk",uploadId=24,uploadFailure=false,createdDrafts=0,snapFailure=null;
 globalThis.fetch=async (input,opt={})=>{
  const url=String(input);const h=new Headers(opt.headers);
  if(url===gh){assert.equal(h.get("Authorization"),"Bearer test-gh");return response({private:true,full_name:"maxtradeadv/portal-apk"});}
@@ -38,7 +38,7 @@ globalThis.fetch=async (input,opt={})=>{
  }
  if(url==="https://release-assets.githubusercontent.com/mock"){assetRedirectHeaders=h;redirectCount++;return new Response(apkBytes,{headers:{"Content-Type":"application/octet-stream"}});}
  if(url==="https://app.midtrans.com/snap/v1/transactions"){
-   assert.equal(h.get("Authorization"),"Basic "+btoa("test-mid:"));notificationHeader=h.get("X-Override-Notification");checkoutBody=JSON.parse(opt.body);const id=checkoutBody.transaction_details.order_id;midState.set(id,"pending");return response({redirect_url:"https://app.midtrans.com/snap/v4/redirection/mock"});
+   assert.equal(h.get("Authorization"),"Basic "+btoa("test-mid:"));if(snapFailure)return response(snapFailure,400);notificationHeader=h.get("X-Override-Notification");checkoutBody=JSON.parse(opt.body);const id=checkoutBody.transaction_details.order_id;midState.set(id,"pending");return response({redirect_url:"https://app.midtrans.com/snap/v4/redirection/mock"});
  }
  if(url.startsWith("https://api.midtrans.com/v2/")){
    const id=url.split("/").at(-2);let state=midState.get(id);
@@ -75,7 +75,7 @@ test("checkout uses authoritative amount, requires same origin, stores hashed to
  assert.equal((await call("/api/apk/checkout","POST",{asset:22},{Origin:"https://example.com"})).status,403);
  const r=await checkout();assert.equal(r.status,200);
  const o=await r.json();assert.equal(checkoutBody.transaction_details.gross_amount,10000);assert.equal(notificationHeader,origin+"/api/apk/webhook");
- assert.match(checkoutBody.callbacks.finish,/purchase=MSAPK-/);
+ assert.match(checkoutBody.callbacks.finish,/purchase=MSAPK-/);assert.equal(checkoutBody.gopay,undefined);assert.equal(checkoutBody.shopeepay,undefined);
  const record=db.prepare("SELECT * FROM apk_orders WHERE id=?").get(o.id);assert.notEqual(record.token,o.token);assert.equal(record.amount,10000);
  assert.equal((await dl(o.id,"f".repeat(64))).status,403);
  assert.equal((await dl(o.id,o.token)).status,403);
@@ -144,4 +144,9 @@ test("CMS payment health checks production API without creating a transaction",a
  assert.equal(missing.status,503);assert.match(await missing.text(),/MIDTRANS_SERVER_KEY_APK/);
  const sandbox=await worker.fetch(req("/api/admin/apk/health","GET",undefined,{Authorization:"Basic "+btoa("admin:test-pass")}),{...env,MIDTRANS_SERVER_KEY_APK:"SB-Mid-server-example"},{});
  assert.equal(sandbox.status,503);assert.match(await sandbox.text(),/Sandbox Server Key/);
+});
+
+test("Midtrans validation error is displayed without secret values",async()=>{
+ snapFailure={error_messages:["transaction_details.gross_amount below minimum","Authorization test-mid "+btoa("test-mid:")+" https://example.com/private"]};
+ try{const r=await checkout();assert.equal(r.status,502);const msg=await r.text();assert.match(msg,/400.*gross_amount below minimum/);assert.doesNotMatch(msg,/test-mid|dGVzdC1taWQ6|https:\/\//);assert.match(msg,/redacted/);}finally{snapFailure=null;}
 });
