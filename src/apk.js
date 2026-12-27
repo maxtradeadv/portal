@@ -148,10 +148,34 @@ async function upload(request,env,u){
     fail("APK upload — "+stage+": request failed. Please retry.",502);
   }
 }
-function midtrans(env){
-  if(!env.MIDTRANS_SERVER_KEY_APK||!["production","sandbox"].includes(env.MIDTRANS_MODE))fail("Payments not configured",503);
-  const sandbox=env.MIDTRANS_MODE==="sandbox";
-  return {app:sandbox?"https://app.sandbox.midtrans.com":"https://app.midtrans.com",api:sandbox?"https://api.sandbox.midtrans.com":"https://api.midtrans.com",headers:{"Authorization":"Basic "+btoa(env.MIDTRANS_SERVER_KEY_APK+":"),"Accept":"application/json","Content-Type":"application/json"}};
+function paymentConfig(env){
+  const mode=typeof env.MIDTRANS_MODE==="string"?env.MIDTRANS_MODE.trim().toLowerCase():"";
+  const key=typeof env.MIDTRANS_SERVER_KEY_APK==="string"?env.MIDTRANS_SERVER_KEY_APK.trim():"";
+  let problem="";
+  if(!key)problem="Missing Cloudflare Secret MIDTRANS_SERVER_KEY_APK";
+  else if(!["production","sandbox"].includes(mode))problem="MIDTRANS_MODE must be production or sandbox";
+  else if(mode==="production"&&/^SB-Mid-server-/i.test(key))problem="Sandbox Server Key cannot be used in production";
+  return {mode,key,problem};
+}
+function midtrans(env,admin=false){
+  const {mode,key,problem}=paymentConfig(env);
+  if(problem)fail(admin?problem:"Payments not configured",503);
+  const sandbox=mode==="sandbox";
+  return {mode,app:sandbox?"https://app.sandbox.midtrans.com":"https://app.midtrans.com",api:sandbox?"https://api.sandbox.midtrans.com":"https://api.midtrans.com",headers:{"Authorization":"Basic "+btoa(key+":"),"Accept":"application/json","Content-Type":"application/json"}};
+}
+async function checkPaymentConnection(env){
+  const m=midtrans(env,true);
+  // Read-only lookup for a new, random nonexistent order; never create a transaction.
+  let response;
+  try{response=await fetch(m.api+"/v2/"+orderId()+"/status",{headers:m.headers,redirect:"error"});}
+  catch{fail("Midtrans "+m.mode+" API connection failed",502);}
+  if(response.status===401||response.status===403)fail("Midtrans rejected the Server Key (HTTP "+response.status+")",502);
+  if(response.status===404)return m.mode;
+  if(!response.ok)fail("Midtrans status API returned HTTP "+response.status,502);
+  let data;try{data=await response.json();}catch{fail("Invalid Midtrans status response",502);}
+  if(String(data.status_code)==="401"||String(data.status_code)==="403")fail("Midtrans rejected the Server Key",502);
+  if(String(data.status_code)!=="404")fail("Unexpected Midtrans status check response",502);
+  return m.mode;
 }
 function paidStatus(d,order){
   if(d.order_id!==order.id||!/^\d+(\.\d{1,2})?$/.test(String(d.gross_amount))||Number(d.gross_amount)!==order.amount)return "invalid";
@@ -244,8 +268,8 @@ export async function apkRoutes(request,env,u){
   try{
     if(p==="/api/admin/apk/upload"&&m==="POST")return await upload(request,env,u);
     if(p==="/api/admin/apk/health"&&m==="GET"){
-      await privateRepo(env);midtrans(env);
-      return json({ok:true,storage:"private",mode:env.MIDTRANS_MODE,signatureConfigured:!!env.MIDTRANS_SIGNATURE_SECRET_KEY});
+      await privateRepo(env);const mode=await checkPaymentConnection(env);
+      return json({ok:true,storage:"private",mode,signatureConfigured:!!env.MIDTRANS_SIGNATURE_SECRET_KEY,paymentStatus:"API reachable (read-only check)"});
     }
     if(p==="/api/admin/apk/orders"&&m==="GET"){
       const rows=await env.DB.prepare("SELECT id,name,amount,created,status FROM apk_orders ORDER BY created DESC LIMIT 100").all();return json(rows.results);
