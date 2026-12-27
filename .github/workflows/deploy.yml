@@ -21,8 +21,10 @@ jobs:
           node-version: '22'
       - name: Syntax checks
         run: |
-          node --input-type=module --check < src/worker.js
+          for f in src/*.js; do node --input-type=module --check < "$f"; done
           for f in public/*.js; do node --check "$f"; done
+      - name: Test APK commerce (simulated)
+        run: node --experimental-sqlite --test tests/*.test.mjs
       - name: Initialize dedicated D1
         run: npx --yes wrangler@4 d1 execute portal-db --remote --file=schema.sql
       - name: Deploy portal
@@ -33,3 +35,5 @@ jobs:
           status=$(curl -sS -o /dev/null -w '%{http_code}' https://portal.maxsave.workers.dev/cms)
           echo "CMS unauthenticated HTTP status: $status"
           test "$status" = 401
+          test "$(curl -sS -o /dev/null -w '%{http_code}' https://portal.maxsave.workers.dev/api/admin/apk/orders)" = 401
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "https://portal.maxsave.workers.dev/api/apk/free?asset=0")" = 400
