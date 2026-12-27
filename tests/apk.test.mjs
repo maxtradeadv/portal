@@ -22,7 +22,8 @@ const midState=new Map();let checkoutBody,assetRedirectHeaders,redirectCount=0,n
 globalThis.fetch=async (input,opt={})=>{
  const url=String(input);const h=new Headers(opt.headers);
  if(url===gh){assert.equal(h.get("Authorization"),"Bearer test-gh");return response({private:true,full_name:"maxtradeadv/portal-apk"});}
- if(url===gh+"/releases"&&opt.method==="POST"){assert.equal(JSON.parse(opt.body).draft,false);return response({id:555});}
+ if(url===gh+"/releases"&&opt.method==="POST"){assert.equal(JSON.parse(opt.body).draft,true);return response({id:555});}
+ if(url===gh+"/releases/555"&&opt.method==="PATCH"){assert.equal(JSON.parse(opt.body).draft,false);return response({id:555,draft:false});}
  if(url.startsWith("https://uploads.github.com/repos/maxtradeadv/portal-apk/releases/555/assets?")){
    assert.equal(h.get("Authorization"),"Bearer test-gh");const binary=new Uint8Array(await new Response(opt.body).arrayBuffer());assert.deepEqual(binary,apkBytes);
    return response({id:24,name:"upload.apk",size:binary.length,state:"uploaded"},201);
