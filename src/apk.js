@@ -75,6 +75,17 @@ export async function validateApkCatalog(env,apps){
   }
   return null;
 }
+const BUFFER_APK = 16 * 1024 * 1024;
+function isApkHeader(bytes){return bytes.length>=4&&bytes[0]===80&&bytes[1]===75&&bytes[2]===3&&bytes[3]===4;}
+async function readApkBytes(request,size){
+  const reader=request.body.getReader(),bytes=new Uint8Array(size);let offset=0;
+  try{
+    while(true){const {done,value}=await reader.read();if(done)break;if(offset+value.byteLength>size)fail("APK size does not match selected file",400);bytes.set(value,offset);offset+=value.byteLength;}
+    if(offset!==size)fail("APK upload is incomplete",400);
+    if(!isApkHeader(bytes))fail("Invalid APK archive (ZIP header missing)",400);
+    return bytes;
+  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+}
 async function upload(request,env,u){
   sameOrigin(request,u);
   if(request.headers.get("Content-Type")!==APK_MIME)fail("APK file required",415);
@@ -82,30 +93,60 @@ async function upload(request,env,u){
   const size=Number(request.headers.get("X-APK-Size"));
   const cl=request.headers.get("Content-Length");
   if(!name||!name.toLowerCase().endsWith(".apk")||!Number.isSafeInteger(size)||size<4||size>MAX_APK||(cl!==null&&Number(cl)!==size)||!request.body)fail("Choose a valid APK up to 80 MiB",413);
-  // One private release per uploaded build. No replacement of previously purchased assets.
-  await privateRepo(env);
-  const tag="apk-"+crypto.randomUUID();
-  const release=await githubJSON(env,api+"/releases",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tag_name:tag,name:name+" ("+tag.slice(-8)+")",draft:true,prerelease:false})});
-  if(!validAsset(release.id))fail("Release creation failed",502);
-  const uploadURL=new URL("https://uploads.github.com/repos/"+REPO+"/releases/"+release.id+"/assets");
-  uploadURL.searchParams.set("name",name);
-  let prefix=[];
-  const check=new TransformStream({transform(chunk,controller){
-    if(prefix.length<4){for(let i=0;i<chunk.length&&prefix.length<4;i++)prefix.push(chunk[i]);if(prefix.length===4&&(prefix[0]!==80||prefix[1]!==75||prefix[2]!==3||prefix[3]!==4))throw new Error("Not an APK archive");}
-    controller.enqueue(chunk);
-  }});
-  const fixed=new FixedLengthStream(size);
-  const pump=request.body.pipeThrough(check).pipeTo(fixed.writable);
-  pump.catch(()=>{});
-  const response=await fetch(uploadURL,{method:"POST",redirect:"error",headers:{...ghHeaders(env),"Content-Type":APK_MIME},body:fixed.readable});
-  await pump;
-  if(!response.ok)fail("GitHub upload failed ("+response.status+")",502);
-  const a=await response.json();
-  if(!validAsset(a.id)||a.name!==name||a.size!==size||a.state!=="uploaded")fail("Incomplete APK upload",502);
-  const published=await githubJSON(env,api+"/releases/"+release.id,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({draft:false})});
-  if(published.draft!==false)fail("APK release publication failed",502);
-  await env.DB.prepare("INSERT INTO apk_assets(id,name,size) VALUES(?,?,?)").bind(a.id,a.name,a.size).run();
-  return json({id:a.id,name:a.name,size:a.size});
+  let stage="read APK",releaseId=null,published=false;
+  try{
+    // Small files use a bounded binary body. Workers derives an exact Content-Length
+    // automatically, without a streaming transform or a FixedLengthStream.
+    const buffered=size<=BUFFER_APK?await readApkBytes(request,size):null;
+    stage="check GitHub private repository";await privateRepo(env);
+    stage="create GitHub draft release";
+    const tag="apk-"+crypto.randomUUID();
+    const release=await githubJSON(env,api+"/releases",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tag_name:tag,name:name+" ("+tag.slice(-8)+")",draft:true,prerelease:false})});
+    if(!validAsset(release.id))fail("Release creation failed",502);
+    releaseId=release.id;
+    const expectedPath="/repos/"+REPO+"/releases/"+release.id+"/assets";
+    const uploadURL=new URL(typeof release.upload_url==="string"?release.upload_url.split("{")[0]:"https://uploads.github.com"+expectedPath);
+    if(uploadURL.origin!=="https://uploads.github.com"||uploadURL.pathname.toLowerCase()!==expectedPath||uploadURL.username||uploadURL.password)fail("Unexpected GitHub upload endpoint",502);
+    uploadURL.searchParams.set("name",name);
+    stage="send APK binary to GitHub";
+    const headers={...ghHeaders(env),"Content-Type":APK_MIME};
+    let response;
+    if(buffered){
+      response=await fetch(uploadURL.href,{method:"POST",redirect:"error",headers,body:buffered});
+    }else{
+      // Keep the large-file path bounded rather than buffering up to 80 MiB.
+      let prefix=[];
+      const check=new TransformStream({transform(chunk,controller){
+        if(prefix.length<4){for(let i=0;i<chunk.length&&prefix.length<4;i++)prefix.push(chunk[i]);if(prefix.length===4&&!isApkHeader(prefix))throw new Error("Invalid APK archive");}
+        controller.enqueue(chunk);
+      }});
+      const fixed=new FixedLengthStream(size);
+      const pump=request.body.pipeThrough(check).pipeTo(fixed.writable);
+      pump.catch(()=>{});
+      response=await fetch(uploadURL.href,{method:"POST",redirect:"error",headers,body:fixed.readable});
+      if(!response.ok)fail("GitHub upload failed (HTTP "+response.status+")",502);
+      await pump;
+    }
+    if(!response.ok)fail("GitHub upload failed (HTTP "+response.status+")",502);
+    const a=await response.json();
+    if(!validAsset(a.id)||a.name!==name||a.size!==size||a.state!=="uploaded")fail("Incomplete APK upload",502);
+    stage="publish GitHub release";
+    const result=await githubJSON(env,api+"/releases/"+release.id,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({draft:false})});
+    if(result.draft!==false)fail("APK release publication failed",502);
+    published=true;
+    stage="register APK in portal database";
+    await env.DB.prepare("INSERT INTO apk_assets(id,name,size) VALUES(?,?,?)").bind(a.id,a.name,a.size).run();
+    return json({id:a.id,name:a.name,size:a.size});
+  }catch(e){
+    // Safe stage diagnostic for authenticated CMS only; never echo credentials,
+    // upstream response bodies, signed URLs, or raw runtime exceptions.
+    if(releaseId&&!published&&["send APK binary to GitHub"].includes(stage)){
+      try{await fetch(api+"/releases/"+releaseId,{method:"DELETE",redirect:"error",headers:ghHeaders(env)});}catch{}
+    }
+    console.warn("APK upload failed",stage,e instanceof Failure?e.status:"runtime");
+    if(e instanceof Failure)fail("APK upload — "+stage+": "+e.message,e.status);
+    fail("APK upload — "+stage+": request failed. Please retry.",502);
+  }
 }
 function midtrans(env){
   if(!env.MIDTRANS_SERVER_KEY_APK||!["production","sandbox"].includes(env.MIDTRANS_MODE))fail("Payments not configured",503);
