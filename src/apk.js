@@ -85,7 +85,7 @@ async function upload(request,env,u){
   // One private release per uploaded build. No replacement of previously purchased assets.
   await privateRepo(env);
   const tag="apk-"+crypto.randomUUID();
-  const release=await githubJSON(env,api+"/releases",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tag_name:tag,name:name+" ("+tag.slice(-8)+")",draft:false,prerelease:false})});
+  const release=await githubJSON(env,api+"/releases",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tag_name:tag,name:name+" ("+tag.slice(-8)+")",draft:true,prerelease:false})});
   if(!validAsset(release.id))fail("Release creation failed",502);
   const uploadURL=new URL("https://uploads.github.com/repos/"+REPO+"/releases/"+release.id+"/assets");
   uploadURL.searchParams.set("name",name);
@@ -102,6 +102,8 @@ async function upload(request,env,u){
   if(!response.ok)fail("GitHub upload failed ("+response.status+")",502);
   const a=await response.json();
   if(!validAsset(a.id)||a.name!==name||a.size!==size||a.state!=="uploaded")fail("Incomplete APK upload",502);
+  const published=await githubJSON(env,api+"/releases/"+release.id,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({draft:false})});
+  if(published.draft!==false)fail("APK release publication failed",502);
   await env.DB.prepare("INSERT INTO apk_assets(id,name,size) VALUES(?,?,?)").bind(a.id,a.name,a.size).run();
   return json({id:a.id,name:a.name,size:a.size});
 }
